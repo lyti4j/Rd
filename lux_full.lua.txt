@@ -1,0 +1,401 @@
+-- LUX PANEL: Combat + Visual. Client-side, для телефону.
+local Players = game:GetService('Players')
+local RunService = game:GetService('RunService')
+local UIS = game:GetService('UserInputService')
+local Lighting = game:GetService('Lighting')
+local Workspace = game:GetService('Workspace')
+local CoreGui = game:GetService('CoreGui')
+local Debris = game:GetService('Debris')
+local player = Players.LocalPlayer
+
+for _, name in ipairs({'LuxPanel','LuxExtra','LuxComplete','MobileAimWH','LuxNew','LuxEffectsFix','LuxFull'}) do
+    local old = CoreGui:FindFirstChild(name)
+    if old then old:Destroy() end
+end
+for _, name in ipairs({'LuxAimLock','MobileAimCamera','LuxCompleteAim','LuxNewAim','LuxFullAim'}) do
+    RunService:UnbindFromRenderStep(name)
+end
+
+local S = {Aim=false, Trigger=false, WH=false, Fog=false, Shader=false, World=false, Death=false, Tracer=false, TeamCheck=true, Range=500, Smoothness=0.35, FogDistance=150, Transparency=0.3, Delay=0.2}
+local connections, characterConnections, traces = {}, {}, {}
+local savedAtmospheres = {}
+local locked, atmosphere, shader, worldPart
+local lastShot = 0
+local alive = true
+local function on(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(connections, c)
+    return c
+end
+
+-- Інтерфейс
+local gui = Instance.new('ScreenGui')
+gui.Name = 'LuxFull'
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = CoreGui
+local panel = Instance.new('Frame')
+panel.Size = UDim2.fromOffset(280, 320)
+panel.Position = UDim2.new(0, 20, 0.5, -160)
+panel.BackgroundColor3 = Color3.fromRGB(20,20,30)
+panel.BorderSizePixel = 0
+panel.Active = true
+panel.Parent = gui
+local function round(parent, radius)
+    local c = Instance.new('UICorner')
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = parent
+end
+round(panel, 14)
+local outline = Instance.new('UIStroke')
+outline.Color = Color3.fromRGB(135,95,210)
+outline.Parent = panel
+local header = Instance.new('Frame')
+header.Size = UDim2.new(1,0,0,52)
+header.BackgroundColor3 = Color3.fromRGB(32,29,45)
+header.BorderSizePixel = 0
+header.Active = true
+header.Parent = panel
+round(header, 14)
+local title = Instance.new('TextLabel')
+title.Size = UDim2.new(1,-24,0,24)
+title.Position = UDim2.fromOffset(12,5)
+title.BackgroundTransparency = 1
+title.Text = '✦ LUX PANEL'
+title.TextColor3 = Color3.fromRGB(245,240,255)
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextSize = 17
+title.Font = Enum.Font.GothamBold
+title.Parent = header
+local subtitle = Instance.new('TextLabel')
+subtitle.Size = UDim2.new(1,-24,0,16)
+subtitle.Position = UDim2.fromOffset(12,29)
+subtitle.BackgroundTransparency = 1
+subtitle.Text = 'Перетягни заголовок • гортай меню'
+subtitle.TextColor3 = Color3.fromRGB(160,155,180)
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+subtitle.TextSize = 10
+subtitle.Font = Enum.Font.Gotham
+subtitle.Parent = header
+local function button(parent, text, pos, size)
+    local b = Instance.new('TextButton')
+    b.Position, b.Size = pos, size
+    b.BackgroundColor3 = Color3.fromRGB(48,45,62)
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(245,240,255)
+    b.Font = Enum.Font.GothamSemibold
+    b.TextSize = 13
+    b.Parent = parent
+    round(b, 8)
+    return b
+end
+local combatTab = button(panel,'COMBAT',UDim2.fromOffset(12,62),UDim2.fromOffset(123,32))
+local visualTab = button(panel,'VISUAL',UDim2.fromOffset(145,62),UDim2.fromOffset(123,32))
+local function makePage()
+    local p = Instance.new('ScrollingFrame')
+    p.Position = UDim2.fromOffset(12,104)
+    p.Size = UDim2.fromOffset(256,204)
+    p.BackgroundTransparency = 1
+    p.BorderSizePixel = 0
+    p.ScrollBarThickness = 4
+    p.ScrollBarImageColor3 = Color3.fromRGB(155,110,220)
+    p.ScrollingDirection = Enum.ScrollingDirection.Y
+    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    p.CanvasSize = UDim2.new()
+    p.Parent = panel
+    local layout = Instance.new('UIListLayout')
+    layout.Padding = UDim.new(0,7)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = p
+    return p
+end
+local combat, visual = makePage(), makePage()
+visual.Visible = false
+local function pageButton(page, text, order)
+    local b = button(page,text,UDim2.new(),UDim2.new(1,-8,0,36))
+    b.LayoutOrder = order
+    return b
+end
+local function valueRow(page, order)
+    local row = Instance.new('Frame')
+    row.Size = UDim2.new(1,-8,0,34)
+    row.BackgroundTransparency = 1
+    row.LayoutOrder = order
+    row.Parent = page
+    local minus = button(row,'−',UDim2.fromOffset(0,0),UDim2.fromOffset(42,34))
+    local plus = button(row,'+',UDim2.new(1,-42,0,0),UDim2.fromOffset(42,34))
+    local label = Instance.new('TextLabel')
+    label.Position = UDim2.fromOffset(45,0)
+    label.Size = UDim2.new(1,-90,1,0)
+    label.BackgroundTransparency = 1
+    label.TextColor3 = Color3.fromRGB(225,220,240)
+    label.Font = Enum.Font.GothamSemibold
+    label.TextSize = 12
+    label.Parent = row
+    return minus, plus, label
+end
+local aimButton = pageButton(combat,'',1)
+local targetButton = pageButton(combat,'Змінити ціль',2)
+local triggerButton = pageButton(combat,'',3)
+local whButton = pageButton(visual,'',1)
+local fogButton = pageButton(visual,'',2)
+local fogMinus, fogPlus, fogLabel = valueRow(visual,3)
+local shaderButton = pageButton(visual,'',4)
+local shadeMinus, shadePlus, shadeLabel = valueRow(visual,5)
+local worldButton = pageButton(visual,'',6)
+local deathButton = pageButton(visual,'',7)
+local tracerButton = pageButton(visual,'',8)
+local function paint(b, name, enabled)
+    b.Text = name .. (enabled and ': УВІМК.' or ': ВИМК.')
+    b.BackgroundColor3 = enabled and Color3.fromRGB(105,70,175) or Color3.fromRGB(48,45,62)
+end
+local function updateUI()
+    paint(aimButton,'Aim Lock',S.Aim)
+    paint(triggerButton,'Trigger Bot',S.Trigger)
+    paint(whButton,'WH',S.WH)
+    paint(fogButton,'Custom Fog',S.Fog)
+    paint(shaderButton,'Zen Shader',S.Shader)
+    paint(worldButton,'Частинки світу',S.World)
+    paint(deathButton,'Ефект смерті',S.Death)
+    paint(tracerButton,'Трейсер ножа',S.Tracer)
+    fogLabel.Text = 'Дистанція: ' .. S.FogDistance
+    shadeLabel.Text = 'Прозорість: ' .. math.floor(S.Transparency*100+0.5) .. '%'
+    combatTab.BackgroundColor3 = combat.Visible and Color3.fromRGB(90,65,150) or Color3.fromRGB(48,45,62)
+    visualTab.BackgroundColor3 = visual.Visible and Color3.fromRGB(90,65,150) or Color3.fromRGB(48,45,62)
+end
+on(combatTab.MouseButton1Click,function() combat.Visible=true; visual.Visible=false; updateUI() end)
+on(visualTab.MouseButton1Click,function() combat.Visible=false; visual.Visible=true; updateUI() end)
+
+local dragging, dragStart, panelStart, dragInput
+on(header.InputBegan,function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart, panelStart, dragInput = input.Position, panel.Position, input
+        local c
+        c = input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging=false; c:Disconnect() end
+        end)
+    end
+end)
+on(UIS.InputChanged,function(input)
+    if dragging and (input == dragInput or (dragInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then
+        local d = input.Position - dragStart
+        panel.Position = UDim2.new(panelStart.X.Scale,panelStart.X.Offset+d.X,panelStart.Y.Scale,panelStart.Y.Offset+d.Y)
+    end
+end)
+
+-- Аім
+local function enemy(other)
+    return other ~= player and not (S.TeamCheck and player.Team ~= nil and other.Team == player.Team)
+end
+local function headOf(other)
+    if not other or other.Parent ~= Players or not enemy(other) then return nil end
+    local char = other.Character
+    local head = char and char:FindFirstChild('Head')
+    local hum = char and char:FindFirstChildOfClass('Humanoid')
+    if head and hum and hum.Health > 0 then return head end
+end
+local function findTarget(camera)
+    local center, best, distance = camera.ViewportSize/2, nil, math.huge
+    for _, other in ipairs(Players:GetPlayers()) do
+        local head = headOf(other)
+        if head and (head.Position-camera.CFrame.Position).Magnitude <= S.Range then
+            local p, visible = camera:WorldToViewportPoint(head.Position)
+            if visible and p.Z > 0 then
+                local d = (Vector2.new(p.X,p.Y)-center).Magnitude
+                if d < distance then distance, best = d, other end
+            end
+        end
+    end
+    return best
+end
+on(aimButton.MouseButton1Click,function() S.Aim=not S.Aim; locked=nil; updateUI() end)
+on(targetButton.MouseButton1Click,function() locked=nil end)
+RunService:BindToRenderStep('LuxFullAim',Enum.RenderPriority.Camera.Value+1,function(dt)
+    if not alive or not S.Aim then return end
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+    local head = headOf(locked)
+    if head and (head.Position-camera.CFrame.Position).Magnitude > S.Range then head=nil end
+    if not head then locked=findTarget(camera); head=headOf(locked) end
+    if head and (head.Position-camera.CFrame.Position).Magnitude > 0.01 then
+        local target = CFrame.lookAt(camera.CFrame.Position,head.Position)
+        local alpha = 1-(1-S.Smoothness)^(dt*60)
+        camera.CFrame = camera.CFrame:Lerp(target,alpha)
+    end
+end)
+
+-- Експериментальний тригер: тільки для Tool, який реагує на Activate.
+on(triggerButton.MouseButton1Click,function() S.Trigger=not S.Trigger; updateUI() end)
+on(RunService.Heartbeat,function()
+    if not S.Trigger or os.clock()-lastShot < S.Delay then return end
+    local camera, char = Workspace.CurrentCamera, player.Character
+    if not camera or not char then return end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {char}
+    params.IgnoreWater = true
+    local hit = Workspace:Raycast(camera.CFrame.Position,camera.CFrame.LookVector*S.Range,params)
+    if not hit then return end
+    local model = hit.Instance:FindFirstAncestorOfClass('Model')
+    local target = model and Players:GetPlayerFromCharacter(model)
+    local hum = model and model:FindFirstChildOfClass('Humanoid')
+    if target and hum and hum.Health > 0 and enemy(target) then
+        local tool = char:FindFirstChildOfClass('Tool')
+        if tool then lastShot=os.clock(); tool:Activate() end
+    end
+end)
+
+-- WH
+local function updateWH()
+    for _, other in ipairs(Players:GetPlayers()) do
+        local char = other.Character
+        if char then
+            local h = char:FindFirstChild('LuxFullHighlight')
+            if S.WH and enemy(other) then
+                if not h then
+                    h=Instance.new('Highlight'); h.Name='LuxFullHighlight'
+                    h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                    h.FillColor=Color3.fromRGB(175,105,255)
+                    h.OutlineColor=Color3.new(1,1,1)
+                    h.FillTransparency=0.5; h.Parent=char
+                end
+            elseif h then h:Destroy() end
+        end
+    end
+end
+on(whButton.MouseButton1Click,function() S.WH=not S.WH; updateWH(); updateUI() end)
+task.spawn(function() while alive do if S.WH then updateWH() end; task.wait(1) end end)
+
+-- Туман та шейдер
+local function updateFog() if atmosphere then atmosphere.Density=math.clamp(60/S.FogDistance,0.05,0.8) end end
+local function disableFog()
+    if atmosphere then atmosphere:Destroy(); atmosphere=nil end
+    for item, parent in pairs(savedAtmospheres) do if item.Parent == nil then item.Parent=parent end end
+    table.clear(savedAtmospheres)
+end
+on(fogButton.MouseButton1Click,function()
+    S.Fog=not S.Fog
+    if S.Fog then
+        for _, item in ipairs(Lighting:GetChildren()) do
+            if item:IsA('Atmosphere') then savedAtmospheres[item]=item.Parent; item.Parent=nil end
+        end
+        atmosphere=Instance.new('Atmosphere'); atmosphere.Name='LuxFullFog'
+        atmosphere.Color=Color3.fromRGB(145,120,185); atmosphere.Decay=Color3.fromRGB(80,65,115)
+        atmosphere.Haze=2; atmosphere.Parent=Lighting; updateFog()
+    else disableFog() end
+    updateUI()
+end)
+on(fogMinus.MouseButton1Click,function() S.FogDistance=math.max(50,S.FogDistance-25); updateFog(); updateUI() end)
+on(fogPlus.MouseButton1Click,function() S.FogDistance=math.min(500,S.FogDistance+25); updateFog(); updateUI() end)
+local function updateShader()
+    if not shader then return end
+    local strength=1-S.Transparency
+    shader.Brightness=0.04*strength; shader.Contrast=0.18*strength; shader.Saturation=0.12*strength
+    shader.TintColor=Color3.new(1,1,1):Lerp(Color3.fromRGB(225,215,255),strength)
+end
+on(shaderButton.MouseButton1Click,function()
+    S.Shader=not S.Shader
+    if S.Shader then shader=Instance.new('ColorCorrectionEffect'); shader.Name='LuxFullShader'; shader.Parent=Lighting; updateShader()
+    elseif shader then shader:Destroy(); shader=nil end
+    updateUI()
+end)
+on(shadeMinus.MouseButton1Click,function() S.Transparency=math.clamp(S.Transparency-0.1,0,1); updateShader(); updateUI() end)
+on(shadePlus.MouseButton1Click,function() S.Transparency=math.clamp(S.Transparency+0.1,0,1); updateShader(); updateUI() end)
+
+-- Частинки навколо камери
+local texture = 'rbxasset://textures/particles/sparkles_main.dds'
+local function removeWorld() if worldPart then worldPart:Destroy(); worldPart=nil end end
+local function createWorld()
+    removeWorld()
+    local p=Instance.new('Part'); p.Name='LuxFullWorld'; p.Anchored=true; p.CanCollide=false; p.CanTouch=false; p.CanQuery=false
+    p.Transparency=1; p.Size=Vector3.new(35,1,35)
+    local camera=Workspace.CurrentCamera
+    if camera then p.Position=camera.CFrame.Position+Vector3.new(0,10,0) end
+    p.Parent=Workspace
+    local e=Instance.new('ParticleEmitter'); e.Texture=texture; e.Color=ColorSequence.new(Color3.fromRGB(205,170,255))
+    e.LightEmission=1; e.Rate=60; e.Lifetime=NumberRange.new(2,4); e.Speed=NumberRange.new(2,4)
+    e.EmissionDirection=Enum.NormalId.Bottom; e.SpreadAngle=Vector2.new(30,30); e.Size=NumberSequence.new(0.35)
+    e.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0.1),NumberSequenceKeypoint.new(0.8,0.2),NumberSequenceKeypoint.new(1,1)})
+    e.Parent=p; worldPart=p
+end
+on(worldButton.MouseButton1Click,function() S.World=not S.World; if S.World then createWorld() else removeWorld() end; updateUI() end)
+on(RunService.Heartbeat,function() local c=Workspace.CurrentCamera; if worldPart and c then worldPart.Position=c.CFrame.Position+Vector3.new(0,10,0) end end)
+
+-- Ефект смерті інших гравців (без визначення вбивці)
+local function burst(pos)
+    local p=Instance.new('Part'); p.Name='LuxFullDeath'; p.Anchored=true; p.CanCollide=false; p.CanTouch=false; p.CanQuery=false
+    p.Transparency=1; p.Size=Vector3.new(1,1,1); p.Position=pos; p.Parent=Workspace
+    local e=Instance.new('ParticleEmitter'); e.Texture=texture
+    e.Color=ColorSequence.new(Color3.fromRGB(185,105,255),Color3.new(1,1,1)); e.LightEmission=1
+    e.Lifetime=NumberRange.new(0.7,1.4); e.Speed=NumberRange.new(8,16); e.SpreadAngle=Vector2.new(180,180)
+    e.Size=NumberSequence.new({NumberSequenceKeypoint.new(0,0.7),NumberSequenceKeypoint.new(1,0)})
+    e.Rate=0; e.Parent=p; e:Emit(60); Debris:AddItem(p,2)
+end
+local function watchCharacter(other,char)
+    task.spawn(function()
+        local hum=char:WaitForChild('Humanoid',10)
+        if not alive or not hum then return end
+        local c=hum.Died:Connect(function()
+            if S.Death and other ~= player then
+                local root=char:FindFirstChild('HumanoidRootPart') or char:FindFirstChild('Head')
+                if root then burst(root.Position) end
+            end
+        end)
+        table.insert(characterConnections,c)
+    end)
+end
+local function watchPlayer(other)
+    if other.Character then watchCharacter(other,other.Character) end
+    table.insert(characterConnections,other.CharacterAdded:Connect(function(char) watchCharacter(other,char) end))
+end
+for _, other in ipairs(Players:GetPlayers()) do watchPlayer(other) end
+on(Players.PlayerAdded,watchPlayer)
+on(deathButton.MouseButton1Click,function() S.Death=not S.Death; updateUI() end)
+
+-- Трейсер: шукає видимі клієнту об'єкти за назвою.
+local names={'knife','dagger','projectile','throw','blade'}
+local function matches(item)
+    if not item then return false end
+    local n=string.lower(item.Name)
+    for _, word in ipairs(names) do if string.find(n,word,1,true) then return true end end
+    return false
+end
+local function inCharacter(item)
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other.Character and item:IsDescendantOf(other.Character) then return true end
+    end
+    return false
+end
+local function addTrace(part)
+    if not S.Tracer or not part:IsA('BasePart') or traces[part] or inCharacter(part) then return end
+    if not matches(part) and not matches(part.Parent) then return end
+    local a=Instance.new('Attachment'); a.Name='LuxFullA'; a.Position=Vector3.new(0,0.12,0); a.Parent=part
+    local b=Instance.new('Attachment'); b.Name='LuxFullB'; b.Position=Vector3.new(0,-0.12,0); b.Parent=part
+    local t=Instance.new('Trail'); t.Name='LuxFullTrail'; t.Attachment0=a; t.Attachment1=b
+    t.Color=ColorSequence.new(Color3.fromRGB(200,135,255),Color3.new(1,1,1))
+    t.Lifetime=0.7; t.LightEmission=1; t.FaceCamera=true; t.MinLength=0.05; t.Parent=part
+    traces[part]={t,a,b}
+end
+local function clearTraces()
+    for part, objects in pairs(traces) do for _, object in ipairs(objects) do object:Destroy() end; traces[part]=nil end
+end
+on(Workspace.DescendantAdded,function(item)
+    if S.Tracer and item:IsA('BasePart') then task.defer(function() if alive and item.Parent then addTrace(item) end end) end
+end)
+on(tracerButton.MouseButton1Click,function()
+    S.Tracer=not S.Tracer
+    if S.Tracer then for _, item in ipairs(Workspace:GetDescendants()) do if item:IsA('BasePart') then addTrace(item) end end
+    else clearTraces() end
+    updateUI()
+end)
+
+gui.Destroying:Connect(function()
+    alive=false; RunService:UnbindFromRenderStep('LuxFullAim')
+    S.WH=false; updateWH(); disableFog(); removeWorld(); clearTraces()
+    if shader then shader:Destroy(); shader=nil end
+    for _, c in ipairs(connections) do c:Disconnect() end
+    for _, c in ipairs(characterConnections) do c:Disconnect() end
+end)
+updateUI()
